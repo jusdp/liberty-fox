@@ -25,6 +25,7 @@ env:
 
 jobs:
   handle-pr:
+    if: github.repository_owner == 'mozilla-firefox'
     runs-on: ubuntu-latest
     steps:
 

@@ -1,0 +1,136 @@
+name: Liberty Fox Windows
+on:
+  workflow_dispatch:
+  push:
+    tags: ['liberty-v*']
+permissions:
+  contents: read
+concurrency:
+  group: liberty-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.repository == 'jusdp/liberty-fox'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            liberty
+            browser/base/content
+            browser/app
+            toolkit/components/enterprisepolicies
+      - run: node liberty/check-release.cjs
+      - name: Check release configuration
+        shell: bash
+        env:
+          RUNNER_LABEL: ${{ vars.LIBERTY_WINDOWS_RUNNER }}
+          READY: ${{ vars.SIGNPATH_READY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test -n "$RUNNER_LABEL" || { echo "::error::Configure LIBERTY_WINDOWS_RUNNER first"; exit 1; }
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          test "$(git rev-parse HEAD)" = "$head" || { echo "::error::Only the current main commit is eligible"; exit 1; }
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^liberty-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            test "$READY" = true
+          fi
+  build:
+    needs: check
+    runs-on: ${{ vars.LIBERTY_WINDOWS_RUNNER }}
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./liberty/Build-Windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: distribution
+          path: release/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 5
+      - id: exe
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-executable
+          path: release/app/firefox.exe
+          if-no-files-found: error
+          retention-days: 5
+    outputs:
+      exe: ${{ steps.exe.outputs.artifact-id }}
+  sign:
+    needs: build
+    if: github.event_name == 'push' && vars.SIGNPATH_READY == 'true'
+    environment: signpath
+    runs-on: windows-2025
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.exe }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 6600
+          output-artifact-directory: signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-native
+          path: signed/firefox.exe
+          if-no-files-found: error
+          retention-days: 5
+  publish:
+    needs: sign
+    runs-on: windows-2025
+    environment: github-release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: distribution
+          path: LibertyFox
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed-native
+          path: signed
+      - name: Check publisher and package
+        shell: pwsh
+        env:
+          EXPECTED: ${{ vars.SIGNPATH_CERT_SHA256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-Item signed/firefox.exe
+          $s = Get-AuthenticodeSignature $exe.FullName
+          if ($s.Status -ne 'Valid' -or !$s.TimeStamperCertificate) { throw 'Invalid signature or timestamp' }
+          if ($env:EXPECTED -notmatch '^[0-9a-f]{64}$' -or $s.SignerCertificate.GetCertHashString('SHA256') -ne $env:EXPECTED) { throw 'Unexpected publisher' }
+          $original = (Get-Item LibertyFox/app/firefox.exe).VersionInfo
+          if ($exe.VersionInfo.ProductName -ne 'Liberty Fox' -or $exe.VersionInfo.ProductVersion -ne $original.ProductVersion) { throw 'Metadata mismatch' }
+          Copy-Item $exe.FullName LibertyFox/app/firefox.exe -Force
+          $zip = "LibertyFox-$env:GITHUB_REF_NAME-win64.zip"
+          tar.exe -a -cf $zip LibertyFox
+          if ($LASTEXITCODE) { throw 'ZIP failed' }
+          "$((Get-FileHash $zip).Hash)  $zip" | Set-Content "$zip.sha256" -Encoding ascii
+      - name: Publish verified archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "LibertyFox-$env:GITHUB_REF_NAME-win64.zip"
+          $notes = "Windows x64. Extract the ZIP and open app/firefox.exe. Only the browser executable is signed. [Code signing policy](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_SHA/liberty/SIGNING.md) · [Privacy](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_SHA/liberty/PRIVACY.md)"
+          gh release create $env:GITHUB_REF_NAME $zip "$zip.sha256" --repo $env:GITHUB_REPOSITORY --verify-tag --title "Liberty Fox $env:GITHUB_REF_NAME" --notes $notes

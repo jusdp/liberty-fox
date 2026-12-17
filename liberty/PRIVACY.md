@@ -1,0 +1,7 @@
+# Confidentialité
+
+Liberty Fox stocke localement l’historique, les cookies, les identifiants et les préférences du profil. Les données du mode portable restent dans Data, mais Windows et certains composants peuvent laisser des traces sur le poste. Fermer le navigateur avant de déplacer ou de supprimer ces fichiers.
+
+La version publiée conserve les stratégies Windows et les règles de distribution de Firefox. Elle ne fournit aucun serveur Liberty Fox de collecte. Le navigateur peut contacter des services réseau, même au démarrage, selon sa configuration. Les recherches et suggestions, la protection contre les sites malveillants, la recherche de mises à jour, les extensions, les rapports de plantage et les données techniques peuvent impliquer Mozilla, des fournisseurs de recherche ou des tiers. Consultez les [informations de confidentialité Firefox](https://www.mozilla.org/privacy/firefox/) et les paramètres de vie privée du navigateur. Les services externes et extensions ont leurs propres politiques.
+
+Une adresse personnalisée de nouvel onglet provoque des requêtes vers le site choisi, qui reçoit notamment votre adresse IP et les données habituelles de navigation. Les téléchargements depuis GitHub sont soumis à la [politique GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). La signature de version transmet à SignPath un exécutable produit en CI et les métadonnées de compilation, sans le profil des utilisateurs.

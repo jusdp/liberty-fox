@@ -14,6 +14,7 @@
 #include "BrowserDefines.h"
 #if defined(XP_WIN)
 #  include <windows.h>
+#  include "LibertyStartup.h"
 #  include <stdlib.h>
 #elif defined(XP_UNIX)
 #  include <sys/resource.h>
@@ -267,6 +268,22 @@ static int do_main(int argc, char* argv[], char* envp[]) {
 #endif
 
   EnsureBrowserCommandlineSafe(argc, argv);
+#ifdef XP_WIN
+  if (!appDataFile && !getenv("XRE_PROFILE_PATH") && !getenv("MOZ_AUTOMATION") &&
+      !HasFlag(argc, argv, "profile") && !HasFlag(argc, argv, "P") &&
+      !HasFlag(argc, argv, "profilemanager") && !HasFlag(argc, argv, "backgroundtask") &&
+      !HasFlag(argc, argv, "headless") && !HasFlag(argc, argv, "version") &&
+      !HasFlag(argc, argv, "help")) {
+    int result = liberty::Prepare();
+    if (result < 0) {
+      MessageBoxW(nullptr, L"Impossible de configurer le profil ou l'installation. "
+                  L"Vérifiez les droits du dossier et le fichier mode.txt.",
+                  L"Liberty Fox", MB_OK | MB_ICONERROR);
+      return 1;
+    }
+    if (!result) return 0;
+  }
+#endif
 
   return gBootstrap->XRE_main(argc, argv, config);
 }
